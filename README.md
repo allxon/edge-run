@@ -1,0 +1,22 @@
+# Allxon Edge Run
+
+Run a shell command on an Allxon-managed device from your own computer, and
+get its output and exit status back, like a local terminal. Your AI agent
+can do the same through the `edge-run` skill.
+
+Install the skill for your AI agent (Claude Code, Cursor and others):
+
+```bash
+npx skills add https://github.com/allxon/edge-run --skill edge-run -g
+```
+
+The agent then offers to install the `edge-run` CLI with the skill's
+installer, `skills/edge-run/scripts/install.sh`. It downloads the CLI for
+your system (Linux or macOS, x86-64 or ARM64) from this repository's
+Releases and checks it against the release's `SHA256SUMS`.
+
+The device needs Allxon's `edge-run-plugin`, and your Allxon role needs the
+Send Command permission. The full reference is [docs/cli.md](docs/cli.md).
+
+This repository is published from Allxon's own: each release replaces its
+contents. Report problems to Allxon support.
