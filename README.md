@@ -11,9 +11,10 @@ npx skills add https://github.com/allxon/edge-run --skill edge-run -g
 ```
 
 The agent then offers to install the `edge-run` CLI with the skill's
-installer, `skills/edge-run/scripts/install.sh`. It downloads the CLI for
-your system (Linux or macOS, x86-64 or ARM64) from this repository's
-Releases and checks it against the release's `SHA256SUMS`.
+installer, `install.sh` or on Windows `install.ps1` in
+`skills/edge-run/scripts`. It downloads the CLI for your system (Linux or
+macOS on x86-64 or ARM64, or Windows 11) from this repository's Releases and
+checks it against the release's `SHA256SUMS`.
 
 The device needs Allxon's `edge-run-plugin`, and your Allxon role needs the
 Send Command permission. The full reference is [docs/cli.md](docs/cli.md).

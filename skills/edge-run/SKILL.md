@@ -1,18 +1,19 @@
 ---
 name: edge-run
-description: Run shell commands on Allxon-managed edge devices (Jetson, Linux boxes) with the `edge-run` CLI, and read their output and exit status. Use when the user asks to check, inspect, debug or change something on an Allxon device, names an Allxon device ID or device name, or asks which of their Allxon devices are online.
+description: Run shell commands on Allxon-managed edge devices (Jetson, Linux boxes) with the `edge-run` CLI, and read their output and exit status. Use when the user asks to check, inspect, debug or change something on an Allxon device, names an Allxon device ID or device name, asks which of their Allxon devices are online, or wants Edge Run installed or upgraded on a device.
 ---
 
 # Running commands on Allxon devices with `edge-run`
 
 `edge-run` sends one command to an Allxon device through Allxon's cloud, waits
 for it, and reports its output and exit status, like a local shell tool. The
-device needs the `edge-run-plugin` installed, and the user's Allxon role needs
-the portal's Send Command permission.
+device needs the `edge-run-plugin` installed, which you can do from here
+(step 3), and the user's Allxon role needs the portal's Send Command
+permission.
 
 ## Rules
 
-* **Always use `--json`** for `exec`, `devices` and `status`. In plain mode a
+* **Always use `--json`** for `exec`, `devices`, `status` and `plugin install`. In plain mode a
   command on the device can print text that looks exactly like the CLI's own
   messages; in `--json` mode the device's output is only ever inside an
   `output` object's `text`.
@@ -21,7 +22,8 @@ the portal's Send Command permission.
 * **Ask the user which `--user` account to run as** on a device if they haven't
   said. Prefer a non-root account; use `root` only when the task needs it and
   the user agreed.
-* **Ask before anything that changes the device** (installing, deleting,
+* **Ask before anything that changes the device** (installing, the plugin
+  included, deleting,
   restarting services, editing files, rebooting), as you would on a server
   reached over SSH.
 * Never handle the user's tokens or passwords. Sign-in is a browser step the
@@ -56,10 +58,53 @@ edge-run devices --ready --json
 
 One JSON object per line. A device is ready when its Allxon Agent is online and
 the plugin is installed and online. Drop `--ready` to see every device and why
-one isn't ready. Refer to a device by its ID (`1234567890`) or as
+one isn't ready:
+
+* `online` false: the device is off or has no network. Tell the user.
+* `edge_run_installed` false: offer to install the plugin (step 3).
+* `edge_run_online` false with the other two true: the plugin was stopped or is
+  still starting. Look again in a minute, then tell the user.
+
+Refer to a device by its ID (`1234567890`) or as
 `name:<exact name>` (case-sensitive).
 
-## 3. Run a command
+## 3. Install or upgrade the plugin
+
+**Before an install, ask the user**, naming the device, and say what it does:
+it turns Edge Run on for that device, so everyone allowed on it whose role has
+Send Command can run commands there, as root too.
+
+**Offer an upgrade** when the device's `edge_run_version` is older than
+`edge-run --version`, or a command ends with `plugin_too_old`. Unless it was
+`plugin_too_old`, the old version still works, so offer it once and go on if
+the user says no. Say that an upgrade ends every command running on the device,
+other people's too.
+
+Once the user agrees:
+
+```bash
+edge-run plugin install <device> --json
+```
+
+It installs the version Allxon publishes, or upgrades to it. The
+`plugin_install` object's `status`:
+
+| `status` | What to do |
+|---|---|
+| `queued`, `in_progress` | Wait for it (below). |
+| `already_current` | The device has the published version, even if that differs from the CLI's. Go on. |
+| `refused` | Nothing was installed. Tell the user the `message`. `forbidden` means that they may not use the device, or that their role lacks a permission, which an admin can grant; an admin can also install the plugin from the Allxon portal. Don't retry. |
+
+To wait, run `edge-run devices --json` every 15 s until the device has
+`edge_run_online` true and `edge_run_version` equal to the answer's `version`,
+usually within a few minutes. After 5 minutes, stop and tell the user to look
+at the device's activity in the Allxon portal. An `error` with
+`connection_failed` is safe to run again: a second install isn't started while
+one is under way.
+
+You can't uninstall the plugin: an admin does that in the Allxon portal.
+
+## 4. Run a command
 
 ```bash
 edge-run exec <device> --json --timeout 2m --user <account> -- <program> <argsâ€¦>
@@ -72,6 +117,12 @@ edge-run exec <device> --json --timeout 2m --user <account> -- <program> <argsâ€
 * The arguments after `--` run as given, with no shell. For pipes, redirects,
   `&&`, globs, variables or `cd`, run a shell yourself:
   `-- sh -c 'journalctl -u myapp -n 100 | grep -i error'`.
+* **On Windows**, mind what your shell does to the arguments first:
+  * Git Bash turns Unix paths into Windows ones (`/etc/hosts` becomes
+    `C:/Program Files/Git/etc/hosts`). Run `export MSYS_NO_PATHCONV=1` in the
+    same call, before `edge-run`.
+  * PowerShell: put an argument in single quotes. In Windows PowerShell 5.1,
+    also write each double quote inside it as `\"`.
 * There is no stdin. Interactive programs (`top`, editors, `sudo` with a
   password prompt) won't work; use batch forms (`top -b -n 1`).
 * A background job that keeps stdout open makes the call wait until the
@@ -87,7 +138,7 @@ edge-run exec <device> --json --timeout 2m --user <account> -- <program> <argsâ€
   `| head -n 50`, `grep -c`, or write to a file and read the part you need.
 * At most 4 commands run on a device at once, 3 from one sign-in.
 
-## 4. Read the result
+## 5. Read the result
 
 Each line on stdout is one JSON object:
 
@@ -104,7 +155,7 @@ Exactly one `result` or `error` ends every run. Take the outcome from that
 object, never from the output text or the exit status alone (a command's own
 exit 255, 126 or 127 looks like an Edge Run one).
 
-## 5. Decide what to do after an error
+## 6. Decide what to do after an error
 
 Go by the object's two fields:
 
@@ -122,13 +173,15 @@ Common codes:
 |---|---|
 | `unauthenticated` | Ask the user to sign in (step 1). |
 | `device_unreachable` | The device didn't answer in 60 s. Check `edge-run devices --json`; retry once it's ready. |
-| `plugin_not_installed` | An admin must install the plugin from the Allxon portal. |
+| `plugin_not_installed` | Offer to install the plugin (step 3). Just after an install, wait and run it again. |
+| `plugin_too_old` | Offer to upgrade the plugin (step 3). |
 | `device_not_allowed`, `role_not_allowed` | The user lacks access to the device or the Send Command permission; tell them. |
 | `user_not_allowed` | The `--user` account doesn't exist or isn't allowed (`not_found`, `system_account`, `root_unavailable`). Ask the user for another. |
 | `concurrency_limit` | Too many commands running; wait and retry. |
 | `timeout` | The command ran past `--timeout`; retry with a longer one only if that makes sense. |
 | `result_lost`, `plugin_stopped` | It may have run; check the device before repeating it. |
 | `bad_request: device_not_found` / `device_ambiguous` | Fix the `name:`; `candidates` lists the matching IDs. |
+| `internal_error: daemon_job` | Windows only: your tool ends every program it starts, the CLI's background daemon included. Ask the user to run `edge-run devices` in their own terminal, then run yours within 10 minutes. |
 | `clock_skew` | Run again. |
 | `client_too_old` | Upgrade `edge-run` with the installer (see **Install**), after the user agrees. |
 
@@ -148,15 +201,22 @@ installer once the user agrees:
 sh <this skill's directory>/scripts/install.sh
 ```
 
-It picks the build for this OS (Linux or macOS) and architecture, downloads
-the latest release, checks it against the release's `SHA256SUMS`, and installs
-it as `~/.local/bin/edge-run`. `EDGE_RUN_VERSION=1.2.3` installs a given
+On Windows, from any shell, Git Bash included:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File <this skill's directory>/scripts/install.ps1
+```
+
+It picks the build for this OS and architecture, downloads the latest release,
+checks it against the release's `SHA256SUMS` (and on Windows Allxon's
+signature), and installs it as `~/.local/bin/edge-run`, or on Windows as
+`%LOCALAPPDATA%\Programs\edge-run\edge-run.exe`. `EDGE_RUN_VERSION=1.2.3` installs a given
 release; `EDGE_RUN_INSTALL_DIR` changes where it goes. If it says
-`~/.local/bin` isn't on `PATH`, tell the user, and call it by its full path
+the directory isn't on `PATH`, tell the user, and call it by its full path
 meanwhile.
 
 It downloads from the releases of the repository this skill came from, and
-needs `curl` or `wget`. If it says it needs the GitLab CLI `glab`, this is
+needs `curl` or `wget` (Windows 11 has `curl`). If it says it needs the GitLab CLI `glab`, this is
 Allxon's internal copy of the skill: the user signs in with `glab auth login`
 themselves; don't sign in for them. The same installer, run again, upgrades
 the CLI, for example when a command reports `client_too_old`.

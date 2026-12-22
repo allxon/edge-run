@@ -2,6 +2,7 @@
 # Installs the edge-run CLI from an Edge Run release: picks the binary for
 # this OS and architecture, checks it against the release's SHA256SUMS, and
 # installs it as ~/.local/bin/edge-run (or $EDGE_RUN_INSTALL_DIR/edge-run).
+# Linux and macOS; Windows has install.ps1, from Git Bash too.
 #
 # Where the releases are, by the line below: "gitlab" reads Allxon's GitLab
 # package registry with the user's own `glab` sign-in (`glab auth login`), so
@@ -28,7 +29,8 @@ fail() {
 case "$(uname -s)" in
     Linux) os=linux ;;
     Darwin) os=macos ;;
-    *) fail "no edge-run build for $(uname -s); builds exist for Linux and macOS" ;;
+    MINGW* | MSYS* | CYGWIN*) fail "on Windows, run: powershell -ExecutionPolicy Bypass -File \"$(dirname "$0")/install.ps1\"" ;;
+    *) fail "no edge-run build for $(uname -s); builds exist for Linux, macOS and Windows" ;;
 esac
 case "$(uname -m)" in
     x86_64 | amd64) arch=x86_64 ;;
