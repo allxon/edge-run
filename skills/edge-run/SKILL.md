@@ -70,6 +70,11 @@ Refer to a device by its ID (`1234567890`) or as
 
 ## 3. Install or upgrade the plugin
 
+**If the device's `edge_run_version` is newer than `edge-run --version`**, or the
+install ends with `client_too_old`, the CLI is what's old: offer to upgrade it
+(see **Install**), not the plugin. Commands still work unless one ends with
+`client_too_old`, so offer it once and go on if the user says no.
+
 **Before an install, ask the user**, naming the device, and say what it does:
 it turns Edge Run on for that device, so everyone allowed on it whose role has
 Send Command can run commands there, as root too.
@@ -86,18 +91,20 @@ Once the user agrees:
 edge-run plugin install <device> --json
 ```
 
-It installs the version Allxon publishes, or upgrades to it. The
-`plugin_install` object's `status`:
+It installs the latest released version, or upgrades to it. A release's CLI and
+plugin have the same version, so a device already at the CLI's isn't touched.
+The `plugin_install` object's `status`:
 
 | `status` | What to do |
 |---|---|
 | `queued`, `in_progress` | Wait for it (below). |
-| `already_current` | The device has the published version, even if that differs from the CLI's. Go on. |
+| `already_current` | The device has the latest version. Go on. |
 | `refused` | Nothing was installed. Tell the user the `message`. `forbidden` means that they may not use the device, or that their role lacks a permission, which an admin can grant; an admin can also install the plugin from the Allxon portal. Don't retry. |
 
 To wait, run `edge-run devices --json` every 15 s until the device has
-`edge_run_online` true and `edge_run_version` equal to the answer's `version`,
-usually within a few minutes. After 5 minutes, stop and tell the user to look
+`edge_run_online` true and an `edge_run_version` that is the CLI's
+(`edge-run --version`) or newer, usually within a few minutes. The device gets
+the latest release, so a newer one means that the CLI is old. After 5 minutes, stop and tell the user to look
 at the device's activity in the Allxon portal. An `error` with
 `connection_failed` is safe to run again: a second install isn't started while
 one is under way.

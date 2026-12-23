@@ -164,25 +164,31 @@ edge-run plugin install 1234567890
 ```
 
 Installs `edge-run-plugin` on a device, or upgrades it, through Allxon's own
-plugin install; `<device>` is as for `exec`. The device gets the version Allxon
-publishes; there is no choice of version. Installing turns Edge Run on for the
+plugin install; `<device>` is as for `exec`. The device gets the
+latest released version; there is no choice of version. Installing turns Edge Run on for the
 device: **everyone allowed on it whose role has Send Command can then run
 commands there, as root too.** An upgrade ends every command running on the
 device, whoever started it. Nothing asks for confirmation, so an agent must ask
 its user first.
 
-It needs a role with both the Send Command and the Plugin Station permission,
-and a Linux device you are allowed on whose plan includes Plugin Station. It
-returns as soon as the install is queued; watch `edge-run devices` until the
-plugin is online with the new version, usually within a few minutes. The
-install shows in the device's activity in the portal.
+A release's CLI and plugin have the same version, so `edge-run` first compares
+its own with the device's plugin, if that is online. If they match, nothing is
+sent. If the plugin is newer, the command ends with `client_too_old`: upgrade
+`edge-run` instead. If the plugin is offline, or your device list can't be read,
+the install goes ahead.
+
+It needs a role with the Send Command permission, and a Linux device you are
+allowed on whose plan includes Plugin Station. It returns as soon as the
+install is queued; watch `edge-run devices` until the plugin is online with the
+new version, usually within a few minutes. The install shows in the device's
+activity in the portal.
 
 | `status` | Means | Exit |
 |---|---|---|
 | `queued` | The install or upgrade was sent to the device. | 0 |
 | `in_progress` | One started less than 10 minutes ago has no result yet, so no second one was sent. | 0 |
-| `already_current` | The device runs the published version; nothing was sent. | 0 |
-| `refused` | Nothing was sent; `reason` and `message` say why: `forbidden` (you may not use the device, or your role lacks a permission: ask an admin), `plugin_station_unavailable` (the device's plan), `unsupported_device` (no plugin for its system). | 255 |
+| `already_current` | The device's plugin is online with this CLI's version; nothing was sent. | 0 |
+| `refused` | Nothing was sent; `reason` and `message` say why: `forbidden` (you may not use the device, or your role lacks permission: ask your admin), `plugin_station_unavailable` (the device's plan), `unsupported_device` (no plugin for its system). | 255 |
 
 Not signed in, an unknown `name:` and a failed call are errors, as for `exec`.
 A call that fails with `connection_failed: p1` may still have been queued;
@@ -270,7 +276,7 @@ usage errors. The command's output appears only inside `text` fields.
 | `started` | `device_id`, `command_id`, `pid`, `pgid`, `user`, `uid`, `stop` (the stop command as text) |
 | `output` | `stream` (`stdout` or `stderr`), `text` (UTF-8; invalid bytes replaced), `lossy` (true if any were) |
 | `warning` | `code`, `detail` |
-| `plugin_install` | `status`, `device_id`, and `action` (`install`, `upgrade` or null), `version`, `installed_version` (before; null if none) and `activity_id`; or for `refused`, `reason` and `message` |
+| `plugin_install` | `status`, `device_id`, and `action` (`install`, `upgrade` or null), `version` (the version the device gets or has; null if not known), `installed_version` (before; null if none) and `activity_id`; or for `refused`, `reason` and `message` |
 | `result` | `exit_code`, `signal`, `output_incomplete` (null, `truncated`, `detached` or `lost`), `code` and `detail` (null, or a device code such as `timeout`), `retryable` and `delivered` (null when `code` is null) |
 | `error` | `code`, `detail`, `retryable`, `delivered`, and `candidates` (device IDs) for `device_ambiguous` |
 
@@ -353,7 +359,7 @@ stage": interruptions get their values from how far the request got.
 | `not_waited` | You stopped the CLI (Ctrl-C, SIGTERM, or Ctrl-Break on Windows). The command keeps running if it was sent. | — | by stage |
 | `login_failed` | The sign-in didn't complete. | `yes` | `no` |
 | `bad_request` | `device_not_found` or `device_ambiguous` for a `name:`; any other detail is a CLI bug. | `no` | `no` |
-| `client_too_old` | Upgrade `edge-run`. | `no` | `no` |
+| `client_too_old` | Upgrade `edge-run`: Allxon no longer supports this version, or, for `plugin install`, the device's plugin is newer. | `no` | `no` |
 | `device_not_allowed` | You may not run commands on this device. | `no` | `no` |
 | `role_not_allowed` | Your role lacks the portal's Send Command permission. | `no` | `no` |
 | `user_not_allowed` | The `--user` account: `not_found`, `system_account` (UID under 1000, or `nobody`), or `root_unavailable`. Nothing ran. | `no` | `never_started` |
