@@ -1,6 +1,6 @@
 ---
 name: edge-run
-description: Run shell commands on Allxon-managed edge devices (Jetson, Linux boxes) with the `edge-run` CLI, and read their output and exit status. Use when the user asks to check, inspect, debug or change something on an Allxon device, names an Allxon device ID or device name, asks which of their Allxon devices are online, or wants Edge Run installed or upgraded on a device.
+description: Run shell commands on Allxon-managed edge devices (Jetson, Linux boxes) with the `edge-run` CLI, read their output and exit status, and copy files to and from them. Use when the user asks to check, inspect, debug or change something on an Allxon device, wants a file or folder copied to or from one, names an Allxon device ID or device name, asks which of their Allxon devices are online, or wants Edge Run installed or upgraded on a device.
 ---
 
 # Running commands on Allxon devices with `edge-run`
@@ -13,7 +13,7 @@ permission.
 
 ## Rules
 
-* **Always use `--json`** for `exec`, `devices`, `status` and `plugin install`. In plain mode a
+* **Always use `--json`** for `exec`, `upload`, `download`, `devices`, `status` and `plugin install`. In plain mode a
   command on the device can print text that looks exactly like the CLI's own
   messages; in `--json` mode the device's output is only ever inside an
   `output` object's `text`.
@@ -23,7 +23,7 @@ permission.
   said. Prefer a non-root account; use `root` only when the task needs it and
   the user agreed.
 * **Ask before anything that changes the device** (installing, the plugin
-  included, deleting,
+  included, uploading a file, deleting,
   restarting services, editing files, rebooting), as you would on a server
   reached over SSH.
 * Never handle the user's tokens or passwords. Sign-in is a browser step the
@@ -114,11 +114,12 @@ You can't uninstall the plugin: an admin does that in the Allxon portal.
 ## 4. Run a command
 
 ```bash
-edge-run exec <device> --json --timeout 2m --user <account> -- <program> <args…>
+edge-run exec <device> --json --timeout 50s --user <account> -- <program> <args…>
 ```
 
 * `--timeout` (required): `90s`, `30m`, `2h`, up to 24 h. At the timeout the
-  command's process group is signaled and the result code is `timeout`.
+  command's process group is signaled and the result code is `timeout`. It
+  counts from the command's start; reaching the device can take 60 s more.
 * `--user` (required): `root` or an account with UID 1000 or more.
 * `--cwd <absolute path>`: optional start directory.
 * The arguments after `--` run as given, with no shell. For pipes, redirects,
@@ -134,10 +135,10 @@ edge-run exec <device> --json --timeout 2m --user <account> -- <program> <args�
   password prompt) won't work; use batch forms (`top -b -n 1`).
 * A background job that keeps stdout open makes the call wait until the
   timeout: redirect it (`cmd > /tmp/log 2>&1 &`).
-* **Keep `--timeout` below your own shell tool's timeout** (often about
-  2 min). If your tool stops `edge-run` first, you lose the result while the
-  command keeps running on the device. For a longer job, start it in the
-  background and check on it with short calls:
+* **Keep `--timeout` at least 60 s below your own shell tool's timeout**: with
+  the usual 2 min, `--timeout 50s` or less. If your tool stops `edge-run`
+  first, you lose the result while the command keeps running on the device. For
+  a longer job, start it in the background and check on it with short calls:
   `-- sh -c 'nohup ./backup.sh > /tmp/backup.log 2>&1 & echo $!'`, then
   `-- sh -c 'tail -n 20 /tmp/backup.log; kill -0 <pid> 2>/dev/null && echo running || echo finished'`.
 * **Keep the output small.** Up to 1 MiB comes back, all of it into your
@@ -191,6 +192,53 @@ Common codes:
 | `internal_error: daemon_job` | Windows only: your tool ends every program it starts, the CLI's background daemon included. Ask the user to run `edge-run devices` in their own terminal, then run yours within 10 minutes. |
 | `clock_skew` | Run again. |
 | `client_too_old` | Upgrade `edge-run` with the installer (see **Install**), after the user agrees. |
+
+## 7. Copy a file
+
+```bash
+edge-run upload <device> <local file> <path on device> --user <account> --json
+edge-run download <device> <path on device> <local file> --user <account> --json
+```
+
+Each copies one file of up to 2 GiB and waits until it is in place. Both paths
+name the file itself, never a folder, and the one on the device is a full path.
+Ask the user before an `upload`, and before `--force`, which replaces an
+existing file. Tell them once that files pass through Allxon's cloud and are
+deleted there after 1 to 2 days.
+
+* **The end** is one `result` or `error`. A `result` whose `code` is null means
+  that the file is complete and checked. `progress` objects come before it.
+* **A large file:** it can take longer than your shell tool allows, so run the
+  command in the background and read the `result` when it ends. Before a large
+  `upload`, check with `exec` that the folder exists, that the account can
+  write there, that there is enough space (`df`), and that the file doesn't
+  exist yet. Otherwise you find out only after the whole file was sent.
+* **A folder to a device:** make an archive, `upload` it, unpack it with
+  `exec`, and remove the archive on both sides. **From a device:** make the
+  archive with `exec`, `download` it, unpack it, and remove it on both sides.
+* **A script:** a new file isn't executable. After the `upload`, run
+  `chmod +x` with `exec`.
+* **On Windows** in Git Bash, run `export MSYS_NO_PATHCONV=1` in the same call,
+  and write the local path as `C:/…` or relative.
+
+After an error, go by `retryable` and `delivered` (step 6) and the `detail`,
+which says what happened and on which side:
+
+| Code | What to do |
+|---|---|
+| Any, after an `upload` with a `transfer_id` | The file is already in Allxon's storage. Fix the cause (path, account, space), then run the same command with `--transfer-id <ID>`, which doesn't send it again. |
+| `file_changed` | The file changed while it was copied, like a log being written. Nothing was saved. Decide what fits: run it again, or copy the file first and transfer the copy. |
+| `file_mismatch` | What arrived isn't the file that was sent. If you used `--transfer-id`, the local file has changed: run it without. |
+| `file_exists` | Ask the user before you add `--force`. |
+| `file_transfer_failed` | A network problem. If it happens again, tell the user which address the `detail` names: a firewall may block it. |
+| `transfer_running` | An earlier try is still running on the device. Wait, then run it again. |
+| `transfer_limit_reached` | The user's 5 GiB in 24 hours are used up. Tell them the time in the `detail`. |
+| `transfer_not_found` | Run it without `--transfer-id`. |
+| `insufficient_scope` | Ask the user to sign in again (step 1). |
+
+If an `upload` was stopped, or `delivered` is `maybe`, the device may still
+have finished it: compare `sha256sum <path>` on the device with the local file
+before you run it again. A `download` is always safe to run again.
 
 ## Stopping a long command
 

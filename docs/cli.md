@@ -1,7 +1,8 @@
 # `edge-run` CLI reference
 
 `edge-run` runs one command on an Allxon device and reports its output and
-exit status, the way an AI agent's local shell tool would. It is meant for
+exit status, the way an AI agent's local shell tool would. It also copies a
+file to or from a device ([`upload` and `download`](#upload-and-download)). It is meant for
 people writing AI-agent integrations: the agent calls `edge-run exec`, reads
 the output, and decides what to do from the exit status and the error codes
 below. [`skills/edge-run`](../skills/edge-run/SKILL.md) packs the parts an
@@ -116,6 +117,8 @@ expires on its own. The reason is in the daemon log.
 | `edge-run devices [--ready] [--json]` | Your devices: ID, name, Allxon Agent online, plugin installed, plugin online, plugin version. On a terminal: a table with a header, devices ready for commands (Allxon Agent online, plugin installed and online) first, or `edge-run: no devices` on stderr. Piped: one tab-separated line per device, no header, in the list's order. `--ready` lists only ready devices. Control characters in a name print as `?` (not in `--json`). |
 | `edge-run plugin install <device> [--json]` | Installs the plugin on a device, or upgrades it. |
 | `edge-run exec <device> --timeout <duration> --user <name> [--cwd <path>] [--json] -- <argv…>` | Runs one command and waits for its result. |
+| `edge-run upload <device> <local file> <path on device> --user <name> [--timeout <duration>] [--force] [--transfer-id <ID>] [--json]` | Copies a file from your computer to a device. |
+| `edge-run download <device> <path on device> <local file> --user <name> [--timeout <duration>] [--force] [--json]` | Copies a file from a device to your computer. |
 
 ### `exec`
 
@@ -134,7 +137,8 @@ edge-run exec 1234567890 --timeout 2m --user ubuntu -- df -h /
   refused, with a hint to use `name:`.
 * **`--timeout`** (required): `90s`, `30m`, `2h`, or a bare number of
   seconds; 1 s to 24 h. At the timeout the plugin signals the command's
-  process group and the result is `timeout`.
+  process group and the result is `timeout`. It counts from the command's
+  start on the device: reaching the device first can take up to 60 s more.
 * **`--user`** (required): the OS account on the device to run as: `root`, or
   an account with UID 1000 or more (not `nobody`). The person running the
   agent tells it which account to use on which devices. Prefer a non-root
@@ -156,6 +160,77 @@ edge-run exec 1234567890 --timeout 2m --user ubuntu -- df -h /
   characters at most; a longer one is refused before anything is sent).
 
 There is no standard input: the command's stdin is empty.
+
+### `upload` and `download`
+
+```bash
+edge-run upload 1234567890 ./app.conf /opt/app/app.conf --user ubuntu
+edge-run download 1234567890 /var/log/app.log ./app.log --user ubuntu
+```
+
+Each copies one file of up to 2 GiB and waits until it is complete and checked
+in its place. The device needs plugin 0.6.0 or later; an older one is
+`plugin_too_old`.
+
+* **Both paths name a file, not a folder.** The path on the device is the full
+  path, at most 1,024 bytes. The folder it goes into must exist.
+* **`<device>`** and **`--user`** are as for `exec`. The account reads or
+  writes the file on the device, so its permissions apply.
+* **`--force`** replaces an existing file, on the device or on your computer.
+  Without it, one is `file_exists`. A replaced file keeps the permissions it
+  had, and with `--user root` its owner; a new one gets the account's
+  defaults. A file on the device that the account can't write to isn't
+  replaced, even with `--force`.
+* **`--timeout`** limits the device's part, 1 hour if not given. Your
+  computer's part has no limit, but ends with an error if no data moves for 2
+  minutes.
+* **`--transfer-id`** runs a failed `upload` again without sending the file
+  again (below).
+
+**A file that changes while it is copied,** such as a log being written, ends
+as `file_changed`, and nothing is saved. Run it again, or copy the file first
+and transfer the copy.
+
+**After a failed `upload`** the file may already be in Allxon's storage. The
+CLI prints its transfer ID as soon as it is there. Once the cause is fixed (a
+wrong path or account, a full disk, a busy device), add `--transfer-id <ID>` to
+the same command: only the device's part runs again. The ID works for you and
+that device for at least 24 hours. The local file must not have changed. The
+CLI never runs a failed transfer again by itself.
+
+If you stop the CLI, or `delivered` is `maybe`, the device may still finish an
+`upload`. Compare the file on the device
+(`edge-run exec … -- sha256sum <path>`), or run the command again with
+`--transfer-id`: `transfer_running` means that it is still under way, and
+`file_exists` that a file is there. A `download` can always be run again: it
+saves nothing on your computer until the file is complete.
+
+**Folders and permissions** are left to `exec`. To copy a folder to a device:
+
+```bash
+tar -czf app.tgz app
+edge-run upload 1234567890 app.tgz /tmp/app.tgz --user ubuntu
+edge-run exec 1234567890 --timeout 5m --user ubuntu -- sh -c 'tar -xzf /tmp/app.tgz -C /opt && rm /tmp/app.tgz'
+```
+
+From a device it is the other way round: make the archive with `exec`,
+`download` it, then remove it from the device. An uploaded script isn't
+executable until you make it so:
+`edge-run exec … -- chmod +x /opt/app/run.sh`.
+
+**Your files pass through Allxon's cloud.** A file is stored in Allxon's
+private storage, in the device's region, and is deleted 1 to 2 days later.
+Allxon records who copied what where, never the contents. You can transfer
+5 GiB in any 24 hours, both ways together, and a failed transfer counts too
+once its file is in the storage. Over that, the command ends with
+`transfer_limit_reached`, and the detail says when you can transfer again.
+
+**Behind a firewall,** allow HTTPS to Allxon's storage: files are sent to
+Amazon S3 (`*.amazonaws.com`) and fetched from Allxon's download address on
+CloudFront. An `upload` needs S3 from your computer and CloudFront from the
+device; a `download` the other way round. If one is blocked, the transfer ends
+with `file_transfer_failed`, whose detail names the address and the side that
+couldn't reach it.
 
 ### `plugin install`
 
@@ -213,6 +288,10 @@ nothing is sent: a drive path such as `C:/` in `--cwd` or an argument, a list of
 them (from `/data:/data`), `nul` (from `/dev/null`), or a name such as
 `/??/COM1` or `/Device/Null` (from `/dev/ttyS0` or `/dev/urandom`). Not every
 change can be seen that way, so set it even if nothing is refused.
+
+`upload` and `download` refuse a changed path on the device the same way. With
+the setting on, write the path on your computer as Windows does
+(`C:/Users/me/app.conf`, not `/c/Users/me/app.conf`), or relative.
 
 **PowerShell**: put an argument in single quotes. Windows PowerShell 5.1, the
 one Windows 11 comes with, drops double quotes inside it unless each is written
@@ -280,7 +359,20 @@ usage errors. The command's output appears only inside `text` fields.
 | `result` | `exit_code`, `signal`, `output_incomplete` (null, `truncated`, `detached` or `lost`), `code` and `detail` (null, or a device code such as `timeout`), `retryable` and `delivered` (null when `code` is null) |
 | `error` | `code`, `detail`, `retryable`, `delivered`, and `candidates` (device IDs) for `device_ambiguous` |
 
-An `exec` ends with exactly one `result` or `error`, and a `plugin install`
+`upload` and `download` print `resolved`, `warning` and:
+
+| `type` | Fields |
+|---|---|
+| `progress` | `stage`, `elapsed_s` (since the command began), and `bytes` and `total_bytes` for your computer's own part (null for the device's). One at the start of each stage, then every 30 s |
+| `uploaded` | `transfer_id`, `size`: an `upload`'s file is in Allxon's storage; the device hasn't been told yet |
+| `result` | `transfer` (`upload` or `download`), `transfer_id`, `size`, `sha256`, `code`, `detail`, `retryable`, `delivered`. **A null `code` means that the file is in place.** Otherwise the device reported the error, and `size` and `sha256` are null |
+| `error` | As above, and `transfer_id`: the ID an `upload` can be run again with, or null |
+
+The stages of an `upload` are `read_file`, `check_device`, `upload` and
+`device_download`; of a `download`, `check_device`, `device_read`,
+`device_upload` and `download`.
+
+An `exec`, `upload` or `download` ends with exactly one `result` or `error`, and a `plugin install`
 with one `plugin_install` or `error`. `status --json` prints one object; `devices --json` prints one object per device.
 
 **Device output is untrusted.** Whatever the command prints comes from the
@@ -297,12 +389,14 @@ outcome is the one `result` or `error` object, so read the outcome from that
 object and the exit status, never from text. Plain mode is for people at a
 terminal.
 
-**Keep `--timeout` below the agent tool's own limit.** Many agent shell tools
-stop a command after a limit of their own, often about 2 minutes. Stopped that
-way, `edge-run` reports `not_waited` (on SIGTERM) or nothing at all (on
+**Keep `--timeout` at least 60 s below the agent tool's own limit.** Many
+agent shell tools stop a command after a limit of their own, often about 2
+minutes. Stopped that way, `edge-run` reports `not_waited` (on SIGTERM) or nothing at all (on
 SIGKILL), and the command keeps running on the device with nobody reading its
-result. Set `--timeout` a little below the tool's limit. Run a longer job in
-the background with its output in a file, and check on it with short calls:
+result. `--timeout` counts only the command's own time, and reaching the device
+can take up to 60 s before that, so with a 2-minute limit use `--timeout 50s`
+or less. Run a longer job in the background with its output in a file, and
+check on it with short calls:
 
 ```bash
 edge-run exec 1234567890 --json --timeout 30s --user ubuntu -- sh -c 'nohup ./backup.sh > /tmp/backup.log 2>&1 & echo $!'
@@ -317,13 +411,19 @@ an agent reads all of it into its context. Cut it on the device: `journalctl
 -u myapp -n 100`, `… | tail -n 50`, `… | head -n 50`, `grep -c`, or write it
 to a file and read the part you need.
 
+**Run a large transfer in the background.** At 10 Mbps, 2 GiB takes about 29
+minutes to reach Allxon and 29 more to reach the device. Start `upload` or
+`download` as a background process of your agent tool, and read the `result`
+when it ends.
+
 ## Exit status
 
 | Exit | When |
 |---|---|
+| 0 | An `upload` or `download` whose file is in place. |
 | The command's exit code | It ran and exited, with no `code` on the result. |
 | 128 + signal | It was killed by a signal, with no `code` (for example 143 for SIGTERM). |
-| 255 | An Edge Run error (`edge-run: error …`), a refused `plugin install`, a result that carries a code such as `timeout`, or `not_waited`. |
+| 255 | An Edge Run error (`edge-run: error …`), a refused `plugin install`, a failed transfer, a result that carries a code such as `timeout`, or `not_waited`. |
 | 2 | A usage error (`edge-run: usage: …`): bad arguments, `login` while signed in, a mismatched `EDGE_RUN_ENV`, an unreadable session or `config.toml`. Nothing was sent. |
 | 126, 127 | From the device's shell: 127 if the program isn't found (with the shell's message on stderr, such as `exec: foo: not found`), 126 if it can't be run. A bad `--cwd` or a failed switch of user is also 126, with the reason prefixed `edge-run-plugin:` and no `started` line. |
 
@@ -372,13 +472,34 @@ stage": interruptions get their values from how far the request got.
 | `timeout` | It reached `--timeout`; its process group was signaled. `signal` says what ended it, or `exit_code` if the main process had already exited. | `no` | `yes` |
 | `plugin_stopped` | The plugin stopped (restart, upgrade, uninstall, or the unit stopped after an out-of-memory kill). | `agent_decides` | `yes` |
 
+Codes of `upload` and `download`. Each has a `detail` in plain words. All are
+`delivered: no`: this try saved no file, so running it again is safe.
+
+| Code | Means | `retryable` |
+|---|---|---|
+| `file_not_found` | The file to copy, or the folder it goes into, doesn't exist. | `no` |
+| `file_exists` | There is a file already; `--force` replaces it. | `no` |
+| `file_denied` | The account may not read or write there, or the path isn't a regular file. | `no` |
+| `file_too_large` | Over 2 GiB. | `no` |
+| `file_no_space` | The disk or a quota is full. | `no` |
+| `file_changed` | The file changed while it was copied. | `agent_decides` |
+| `file_mismatch` | What arrived isn't the file that was sent. After an `upload` with `--transfer-id`, the local file has changed since: run it without the option. | `agent_decides` |
+| `file_transfer_failed` | The connection to Allxon's storage failed; the detail says on which side. | `yes` |
+| `transfer_running` | An earlier try of this transfer is still running on the device. | `later` |
+| `transfer_limit_reached` | You have reached 5 GiB in 24 hours. | `later` |
+| `transfer_not_found` | The file for this `--transfer-id` is no longer in Allxon's storage: run it without the option. | `no` |
+| `insufficient_scope` | Your sign-in isn't one made by `edge-run login`: sign in again. | `no` |
+
+`timeout` and the other codes above apply too. A server that is newer than your
+CLI can refuse with a code that isn't listed; its `detail` explains it.
+
 **`connection_failed` details**: `appsync` (no connection to Allxon, or it was
 lost before the start), a refusal code such as `internal_error` (a refusal
 after the command was sent), `daemon_start` (the local daemon didn't start
 within 5 s), `daemon_restarting` (the daemon is being replaced after an
 upgrade; run again), `daemon_lost` (the local daemon died), `logged_out`,
 `expired` (the sign-in expired mid-request), `p1` (the device list couldn't be
-read, for `devices` or a `name:`, or a `plugin install` call failed).
+read, for `devices` or a `name:`, or a `plugin install` or transfer call failed).
 
 **By stage** (`connection_failed`, `result_lost`, `not_waited`): `delivered:
 no` and `retryable: yes` if the command wasn't sent yet; `maybe` and
@@ -455,6 +576,11 @@ sudo systemctl restart edge-run-plugin
 Never `kill` the plugin's process: the plugin takes a signal to its own
 process as a unit stop, so its commands get no signal and keep running until
 the plugin exits, but are already reported as `plugin_stopped`.
+
+**File transfers.** The plugin keeps a list of the files an `upload` is writing
+in `/var/lib/edge-run-plugin`, so that it can remove an unfinished one after a
+crash. The device must reach Allxon's storage over HTTPS (see
+[`upload` and `download`](#upload-and-download)).
 
 **The plugin's log.** `/var/log/edge-run-plugin/plugin.jsonl` (rotated at
 5 MiB, 2 files kept), one JSON object per line. It records each command's ID,
