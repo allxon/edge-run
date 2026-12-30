@@ -169,7 +169,7 @@ edge-run download 1234567890 /var/log/app.log ./app.log --user ubuntu
 ```
 
 Each copies one file of up to 2 GiB and waits until it is complete and checked
-in its place. The device needs plugin 0.6.0 or later; an older one is
+in its place. The device needs plugin 0.7.0 or later; an older one is
 `plugin_too_old`.
 
 * **Both paths name a file, not a folder.** The path on the device is the full
