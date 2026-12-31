@@ -6,7 +6,7 @@ file to or from a device ([`upload` and `download`](#upload-and-download)). It i
 people writing AI-agent integrations: the agent calls `edge-run exec`, reads
 the output, and decides what to do from the exit status and the error codes
 below. [`skills/edge-run`](../skills/edge-run/SKILL.md) packs the parts an
-agent needs as a skill: `npx skills add https://github.com/allxon/edge-run --skill edge-run`.
+agent needs as a skill; [Install](#install) says how to add it.
 Keep it in step with this page.
 
 A command reaches the device through Allxon's cloud and the `edge-run-plugin`
@@ -17,22 +17,28 @@ portal's Send Command permission.
 
 ## Install
 
-With an AI agent, add the skill and let the agent install the CLI with the
-skill's installer, `skills/edge-run/scripts/install.sh`. It picks the binary
+With an AI agent, add the skills and let the agent install the CLI with the
+`edge-run` skill's installer, `skills/edge-run/scripts/install.sh`. It picks the binary
 for your system from the latest release (or `EDGE_RUN_VERSION=1.2.3`), checks
 it against the release's `SHA256SUMS`, and installs it as
 `~/.local/bin/edge-run` (or `EDGE_RUN_INSTALL_DIR`). Run again, it upgrades.
 
 ```bash
-npx skills add https://github.com/allxon/edge-run --skill edge-run -g
+npx skills add https://github.com/allxon/edge-run --skill edge-run --skill device-logbook -g
 sh ~/.agents/skills/edge-run/scripts/install.sh
 ```
+
+With [`device-logbook`](../skills/device-logbook/SKILL.md), your agent keeps a
+short logbook on each device, in `/var/lib/edge-run-logbook/`: what was changed
+and what was learned, for everyone who works on it. The agent asks you before
+it writes. If you don't want it, leave out `--skill device-logbook`.
 
 On Windows 11 the installer is `install.ps1` in the same directory, run the
 same way from PowerShell, cmd or Git Bash. It also checks that Allxon signed
 the binary, and installs it as `%LOCALAPPDATA%\Programs\edge-run\edge-run.exe`
-(or in `EDGE_RUN_INSTALL_DIR`). It prints how to add that directory to `PATH`
-and doesn't change `PATH` itself.
+(or in `EDGE_RUN_INSTALL_DIR`). It adds that directory to your own `PATH`, not
+the whole computer's; open a new terminal, and restart an AI agent that is
+running, to use `edge-run` by its name.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File "$HOME/.agents/skills/edge-run/scripts/install.ps1"
@@ -66,6 +72,51 @@ xattr -d com.apple.quarantine edge-run
 ```
 
 `edge-run --version` prints the version, for example `edge-run 1.0.0`.
+
+### Uninstall
+
+This removes `edge-run` from your computer. It doesn't touch the plugin on any
+device: an admin removes that from the Allxon portal.
+[Files on the device](#files-on-the-device) says what that leaves behind.
+
+Sign out and stop the background daemon first. Commands that are still running
+on devices keep running.
+
+```bash
+edge-run logout
+edge-run daemon stop
+```
+
+Then delete the program and its files. If you set `EDGE_RUN_INSTALL_DIR` or an
+`XDG_` directory, use yours instead ([Files](#files)).
+
+* **Linux:**
+
+  ```bash
+  rm -rf ~/.local/bin/edge-run ~/.local/state/edge-run ~/.config/edge-run
+  ```
+
+* **macOS:**
+
+  ```bash
+  rm -rf ~/.local/bin/edge-run ~/Library/"Application Support"/edge-run ~/Library/Logs/edge-run
+  ```
+
+* **Windows,** in PowerShell. An error that one of them doesn't exist is fine:
+
+  ```powershell
+  Remove-Item -Recurse "$env:LOCALAPPDATA\Programs\edge-run", "$env:LOCALAPPDATA\edge-run", "$env:APPDATA\edge-run"
+  ```
+
+  Then remove `edge-run`'s directory from your `Path` in the window that this
+  opens:
+
+  ```powershell
+  rundll32 sysdm.cpl,EditEnvironmentVariables
+  ```
+
+If you added the skills, remove them with
+`npx skills remove edge-run device-logbook -g`.
 
 ## Sign in
 
@@ -183,7 +234,10 @@ in its place. The device needs plugin 0.7.0 or later; an older one is
   replaced, even with `--force`.
 * **`--timeout`** limits the device's part, 1 hour if not given. Your
   computer's part has no limit, but ends with an error if no data moves for 2
-  minutes.
+  minutes. A device on slow Wi-Fi can need more than an hour for 1 GB, so for
+  a file over 500 MB give a longer one, such as `--timeout 6h`. If the device
+  loses its network partway through an `upload`, it keeps trying to continue
+  until that time is over.
 * **`--transfer-id`** runs a failed `upload` again without sending the file
   again (below).
 
@@ -589,6 +643,34 @@ it; never its arguments or output. On the device, root and the plugin's own
 `edge-run` account can read it; a command running as another account can't.
 Allxon's log collection (from the portal) can bring it to Allxon's cloud,
 where Allxon's access rules and retention apply.
+
+### Files on the device
+
+| | Path | Who can open it |
+|---|---|---|
+| The plugin | `/opt/allxon/plugIN/<app GUID>/` | `root` and the plugin |
+| Its log | `/var/log/edge-run-plugin/` | `root` and the plugin |
+| Its list of unfinished uploads | `/var/lib/edge-run-plugin/` | `root` and the plugin |
+| Its lock, while it runs | `/run/edge-run-plugin/` | `root` and the plugin |
+| Its systemd unit | `/etc/systemd/system/edge-run-plugin.service` | everyone can read it |
+| The logbook, if an agent created one with the `device-logbook` skill | `/var/lib/edge-run-logbook/` | everyone can read it, and each account can add to its own file |
+
+During an `upload`, a temporary file is also in the target's folder.
+
+Removing the plugin in the Allxon portal leaves its log, its list of uploads,
+the logbook and the plugin's system account, `edge-run`, because an upgrade
+removes the plugin too and must not lose them. If the plugin won't come back,
+an admin can delete the first two on the device:
+
+```bash
+sudo rm -rf /var/log/edge-run-plugin /var/lib/edge-run-plugin
+```
+
+Delete the logbook only if nobody needs its entries any more:
+
+```bash
+sudo rm -rf /var/lib/edge-run-logbook
+```
 
 ## Files
 

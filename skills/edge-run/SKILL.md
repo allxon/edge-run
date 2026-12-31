@@ -68,6 +68,9 @@ one isn't ready:
 Refer to a device by its ID (`1234567890`) or as
 `name:<exact name>` (case-sensitive).
 
+If the `device-logbook` skill is installed, use it before your first command on
+a device: it shows what others changed and learned there.
+
 ## 3. Install or upgrade the plugin
 
 **If the device's `edge_run_version` is newer than `edge-run --version`**, or the
@@ -209,7 +212,12 @@ deleted there after 1 to 2 days.
 * **The end** is one `result` or `error`. A `result` whose `code` is null means
   that the file is complete and checked. `progress` objects come before it.
 * **A large file:** it can take longer than your shell tool allows, so run the
-  command in the background and read the `result` when it ends. Before a large
+  command in the background and read the `result` when it ends. Over 500 MB,
+  add `--timeout 6h`: the default gives the device 1 hour, too short on slow
+  Wi-Fi. A device that loses its network partway through an `upload` keeps
+  trying until that time is over, and `progress` doesn't show it. If the
+  device's part takes much longer than you expect, check with
+  `edge-run devices --json` that it is still online. Before a large
   `upload`, check with `exec` that the folder exists, that the account can
   write there, that there is enough space (`df`), and that the file doesn't
   exist yet. Otherwise you find out only after the whole file was sent.
@@ -266,9 +274,10 @@ It picks the build for this OS and architecture, downloads the latest release,
 checks it against the release's `SHA256SUMS` (and on Windows Allxon's
 signature), and installs it as `~/.local/bin/edge-run`, or on Windows as
 `%LOCALAPPDATA%\Programs\edge-run\edge-run.exe`. `EDGE_RUN_VERSION=1.2.3` installs a given
-release; `EDGE_RUN_INSTALL_DIR` changes where it goes. If it says
-the directory isn't on `PATH`, tell the user, and call it by its full path
-meanwhile.
+release; `EDGE_RUN_INSTALL_DIR` changes where it goes. On Windows it also adds
+the directory to the user's `PATH`, which your shell sees only after you are
+restarted. If it says that, or that the directory isn't on `PATH`, tell the
+user, and call it by its full path meanwhile.
 
 It downloads from the releases of the repository this skill came from, and
 needs `curl` or `wget` (Windows 11 has `curl`). If it says it needs the GitLab CLI `glab`, this is
@@ -276,4 +285,5 @@ Allxon's internal copy of the skill: the user signs in with `glab auth login`
 themselves; don't sign in for them. The same installer, run again, upgrades
 the CLI, for example when a command reports `client_too_old`.
 
-The full reference is `docs/cli.md` in `https://github.com/allxon/edge-run`.
+To uninstall the CLI, follow **Uninstall** in the full reference, after the
+user agrees. The full reference is `docs/cli.md` in `https://github.com/allxon/edge-run`.

@@ -1,7 +1,8 @@
 # Installs the edge-run CLI on Windows from an Edge Run release: checks the
 # download against the release's SHA256SUMS and that Allxon signed it, and
 # installs it as %LOCALAPPDATA%\Programs\edge-run\edge-run.exe (or in
-# EDGE_RUN_INSTALL_DIR). Run again, it upgrades. From any shell:
+# EDGE_RUN_INSTALL_DIR), and adds that directory to the user's own PATH. Run
+# again, it upgrades. From any shell:
 #
 #   powershell -ExecutionPolicy Bypass -File install.ps1
 #
@@ -174,8 +175,36 @@ try {
         try { [IO.File]::Delete($old) } catch { }
     }
     Write-Output "installed $said as $target"
-    if (($env:PATH -split ';' | ForEach-Object { $_.TrimEnd('\') }) -notcontains $dir) {
+
+    function Test-Listed($path) {
+        ("$path" -split ';' | ForEach-Object { $_.TrimEnd('\') }) -contains $dir
+    }
+    # What new terminals get. This process's own PATH can differ from it.
+    $saved = "$([Environment]::GetEnvironmentVariable('Path', 'Machine'));$([Environment]::GetEnvironmentVariable('Path', 'User'))"
+    $onPath = Test-Listed $saved
+    if (-not $onPath) {
+        try {
+            # Through the registry: .NET's own call would write every entry
+            # such as %USERPROFILE%\bin back with its current value.
+            $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+            try {
+                $kind = 'ExpandString'
+                if ($key.GetValueNames() -contains 'Path') { $kind = $key.GetValueKind('Path') }
+                $entries = "$($key.GetValue('Path', '', 'DoNotExpandEnvironmentNames'))".TrimEnd(';')
+                $key.SetValue('Path', "$entries;$dir".TrimStart(';'), $kind)
+            } finally { $key.Dispose() }
+            $onPath = $true
+            Write-Output "added $dir to your PATH"
+            # Removes a variable that doesn't exist: with it .NET tells the
+            # running programs that the environment changed, so terminals
+            # opened from now on get the new PATH.
+            [Environment]::SetEnvironmentVariable('EDGE_RUN_PATH_CHANGED', $null, 'User')
+        } catch { }
+    }
+    if (-not $onPath) {
         Write-Output "note: $dir isn't on PATH; run $target, or add the directory in Settings > System > About > Advanced system settings > Environment Variables"
+    } elseif (-not (Test-Listed $env:PATH)) {
+        Write-Output "note: open a new terminal to use edge-run by its name; until then run $target"
     }
 } finally {
     if ($new) { Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue }
